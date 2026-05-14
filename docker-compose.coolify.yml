@@ -1,0 +1,134 @@
+# Bigcapital — Coolify-adapted production compose (GEDS IO)
+#
+# Derived from docker-compose.prod.yml. Differences, and ONLY these:
+#   - proxy: removed the host `ports:` block (Coolify's Traefik publishes 80/443;
+#     set the GEDS IO domain on the `proxy` service, container port 80, in Coolify)
+#   - removed every per-service `networks:` line and the top-level `networks:` block
+#     (Coolify auto-creates the stack network; a custom one causes HTTPS outages)
+#   - fixed an upstream typo: OPEN_EXCHANGE_RATE_APP_ID was wired with a `-` instead of `=`
+#   - volumes left exactly as upstream so data persists
+#
+# Set all ${VARS} in the Coolify Environment Variables UI. See .env.coolify.example.
+# NOTE: TENANT_DB_NAME_PERFIX is misspelled ("PERFIX") on purpose — the app code
+# misspells it too, so the name must match exactly.
+
+version: '3.3'
+
+services:
+  proxy:
+    image: envoyproxy/envoy:v1.30-latest
+    depends_on:
+      - server
+      - webapp
+    # NO ports: block — Coolify's Traefik publishes this.
+    # Set the domain on THIS service (container port 80) in the Coolify UI.
+    tty: true
+    volumes:
+      - ./docker/envoy/envoy.yaml:/etc/envoy/envoy.yaml
+    restart: on-failure
+
+  webapp:
+    container_name: bigcapital-webapp
+    image: bigcapitalhq/webapp:latest
+    restart: on-failure
+
+  server:
+    container_name: bigcapital-server
+    image: bigcapitalhq/server:latest
+    expose:
+      - '3000'
+    depends_on:
+      - mysql
+      - redis
+    restart: on-failure
+    environment:
+      # Mail (Google Workspace SMTP — sender penn@gedsio.com)
+      - MAIL_HOST=${MAIL_HOST}
+      - MAIL_USERNAME=${MAIL_USERNAME}
+      - MAIL_PASSWORD=${MAIL_PASSWORD}
+      - MAIL_PORT=${MAIL_PORT}
+      - MAIL_SECURE=${MAIL_SECURE}
+      - MAIL_FROM_NAME=${MAIL_FROM_NAME}
+      - MAIL_FROM_ADDRESS=${MAIL_FROM_ADDRESS}
+      # Database
+      - DB_HOST=mysql
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_CHARSET=${DB_CHARSET}
+      - SYSTEM_DB_NAME=${SYSTEM_DB_NAME}
+      # Redis
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - QUEUE_HOST=redis
+      - QUEUE_PORT=6379
+      # Tenants (keep the "PERFIX" misspelling)
+      - TENANT_DB_NAME_PERFIX=${TENANT_DB_NAME_PERFIX}
+      # Auth + app
+      - JWT_SECRET=${JWT_SECRET}
+      - BASE_URL=${BASE_URL}
+      # Sign-up restrictions
+      - SIGNUP_DISABLED=${SIGNUP_DISABLED}
+      - SIGNUP_ALLOWED_DOMAINS=${SIGNUP_ALLOWED_DOMAINS}
+      - SIGNUP_ALLOWED_EMAILS=${SIGNUP_ALLOWED_EMAILS}
+      - SIGNUP_EMAIL_CONFIRMATION=${SIGNUP_EMAIL_CONFIRMATION}
+      # PDF generator
+      - GOTENBERG_URL=${GOTENBERG_URL}
+      - GOTENBERG_DOCS_URL=${GOTENBERG_DOCS_URL}
+      # Exchange rate (optional)
+      - EXCHANGE_RATE_SERVICE=${EXCHANGE_RATE_SERVICE}
+      - OPEN_EXCHANGE_RATE_APP_ID=${OPEN_EXCHANGE_RATE_APP_ID}
+      # Bank sync / payments — leave blank for internal use
+      - BANK_FEED_ENABLED=${BANK_FEED_ENABLED}
+
+  database_migration:
+    container_name: bigcapital-database-migration
+    build:
+      context: ./
+      dockerfile: docker/migration/Dockerfile
+    environment:
+      - DB_HOST=mysql
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_CHARSET=${DB_CHARSET}
+      - SYSTEM_DB_NAME=${SYSTEM_DB_NAME}
+      - TENANT_DB_NAME_PERFIX=${TENANT_DB_NAME_PERFIX}
+    depends_on:
+      - mysql
+
+  mysql:
+    container_name: bigcapital-mysql
+    restart: on-failure
+    build:
+      context: ./docker/mariadb
+    environment:
+      - MYSQL_DATABASE=${SYSTEM_DB_NAME}
+      - MYSQL_USER=${DB_USER}
+      - MYSQL_PASSWORD=${DB_PASSWORD}
+      - MYSQL_ROOT_PASSWORD=${DB_ROOT_PASSWORD}
+    volumes:
+      - mysql:/var/lib/mysql
+    expose:
+      - '3306'
+
+  redis:
+    container_name: bigcapital-redis
+    restart: on-failure
+    build:
+      context: ./docker/redis
+    expose:
+      - '6379'
+    volumes:
+      - redis:/data
+
+  gotenberg:
+    image: gotenberg/gotenberg:7
+    expose:
+      - '9000'
+
+volumes:
+  mysql:
+    name: bigcapital_prod_mysql
+    driver: local
+  redis:
+    name: bigcapital_prod_redis
+    driver: local
