@@ -22,6 +22,11 @@ services:
       - webapp
     # NO ports: block — Coolify's Traefik publishes this.
     # Set the domain on THIS service (container port 80) in the Coolify UI.
+    # `expose: 80` is REQUIRED — the upstream Envoy image only exposes 10000
+    # by default (its admin port), so without this Traefik's auto-discovery
+    # tries to route to :10000 and gets 502.
+    expose:
+      - "80"
     tty: true
     volumes:
       - ./docker/envoy/envoy.yaml:/etc/envoy/envoy.yaml
